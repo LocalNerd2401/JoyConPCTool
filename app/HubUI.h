@@ -3,6 +3,7 @@
 
 #include "JoyConCore/Manager.h"
 #include "JoyConCore/Pointer.h"
+#include "JoyConCore/Shake.h"
 
 #include <array>
 #include <deque>
@@ -43,7 +44,7 @@ private:
 		float RelPointerY = 0.f;
 		std::array<bool, TargetCount> TargetLit{};
 
-		float ShakeFlash = 0.f;
+		JoyConCore::ShakeDetector Shake;
 		int ShakeCount = 0;
 
 		JoyConCore::RumbleParams Rumble{ 320.f, 0.4f, 160.f, 0.4f };

@@ -1,0 +1,21 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"FriendlyName": "Joy-Con Input",
+	"Description": "Joy-Con, Joy-Con 2 and Pro Controllers with motion, pointer, mouse and rumble.",
+	"Category": "Input Devices",
+	"CreatedBy": "LocalNerd2401",
+	"CreatedByURL": "https://github.com/LocalNerd2401/JoyConPCTool",
+	"EnabledByDefault": false,
+	"CanContainContent": false,
+	"SupportedTargetPlatforms": [ "Win64" ],
+	"Modules": [
+		{
+			"Name": "JoyConInput",
+			"Type": "Runtime",
+			"LoadingPhase": "PreDefault",
+			"PlatformAllowList": [ "Win64" ]
+		}
+	]
+}

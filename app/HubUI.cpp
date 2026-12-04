@@ -166,10 +166,8 @@ void HubUI::UpdateViewFromState(DeviceView& View, const JoyState& State, float D
 	}
 
 	// Shake detection on gravity-removed acceleration
-	View.ShakeFlash = std::max(0.f, View.ShakeFlash - DeltaSeconds);
-	if (Length(State.LinearAccelG) > ShakeThresholdG && View.ShakeFlash <= 0.f)
+	if (View.Shake.Update(State, DeltaSeconds, ShakeThresholdG))
 	{
-		View.ShakeFlash = 0.35f;
 		View.ShakeCount += 1;
 	}
 
@@ -608,7 +606,7 @@ void HubUI::DrawMotionTab(Device& Dev, DeviceView& View, const JoyState& State)
 	ImGui::ProgressBar(std::min(Linear / (ShakeThresholdG * 2.f), 1.f), ImVec2(Size, 0.f), ShakeText);
 	ImGui::SetNextItemWidth(Size - 90.f);
 	ImGui::SliderFloat("threshold", &ShakeThresholdG, 0.5f, 4.f, "%.2f g");
-	if (View.ShakeFlash > 0.f)
+	if (View.Shake.IsShaking())
 	{
 		ImGui::TextColored(ImVec4(1.f, 0.85f, 0.3f, 1.f), "SPIN!  (%d)", View.ShakeCount);
 	}

@@ -4,3 +4,6 @@ out/
 CMakeSettings.json
 *.user
 dist/
+unreal/JoyConInput/Source/ThirdParty/
+unreal/JoyConInput/Binaries/
+unreal/JoyConInput/Intermediate/

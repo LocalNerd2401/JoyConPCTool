@@ -116,6 +116,7 @@ core/   JoyConCore - controller library (hidapi + GamepadMotionHelpers only)
 app/    Joy Con HUB - SDL3 window + Dear ImGui test UI
 capi/   The controller library for plain C programs
 linux/  Controller permissions and instructions for Linux
+unreal/ Plugin for Unreal Engine 5.8, see unreal/README.md
 ```
 
 ## Credits
