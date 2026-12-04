@@ -1,0 +1,215 @@
+// Finds Switch 2 controllers on Linux. Listening needs bluetoothd (the system's Bluetooth service), which
+// we talk to over D-Bus. Connecting doesn't: see JoyCon2LinkLinux.cpp.
+#include "JoyCon2Scanner.h"
+
+#include "JoyCon2Protocol.h"
+
+#include <systemd/sd-bus.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace JoyConCore
+{
+	namespace
+	{
+		constexpr uint16_t NintendoCompanyId = 0x0553;
+		constexpr uint64_t CallTimeoutMicroseconds = 2'000'000;
+		constexpr int MaxAdapters = 4;
+
+		// ".../dev_AA_BB_CC_DD_EE_FF" -> 0xAABBCCDDEEFF, or 0 for anything else
+		uint64_t AddressFromPath(const char* Path)
+		{
+			const char* Name = Path ? std::strstr(Path, "/dev_") : nullptr;
+			if (!Name)
+			{
+				return 0;
+			}
+			std::string Hex(Name + 5);
+			Hex.erase(std::remove(Hex.begin(), Hex.end(), '_'), Hex.end());
+			return Hex.size() == 12 ? std::strtoull(Hex.c_str(), nullptr, 16) : 0;
+		}
+
+		void AddAdvertisement(std::vector<JoyCon2Scanner::Found>& List, uint64_t Address, const uint8_t* Data, size_t Size)
+		{
+			JoyCon2Protocol::Advertisement Ad;
+			if (!Address || !JoyCon2Protocol::ParseAdvertisement(Data, Size, Ad) || Ad.bCallingConsole)
+			{
+				return;
+			}
+			const bool bListed = std::any_of(List.begin(), List.end(),
+				[&](const JoyCon2Scanner::Found& F) { return F.Address == Address; });
+			if (!bListed)
+			{
+				List.push_back({ Address, Ad.Type });
+			}
+		}
+
+		// Company ID -> bytes. Broken messages just end the loops.
+		void ReadManufacturerData(sd_bus_message* M, uint64_t Address, std::vector<JoyCon2Scanner::Found>& List)
+		{
+			if (sd_bus_message_enter_container(M, 'v', "a{qv}") <= 0)
+			{
+				return;
+			}
+			sd_bus_message_enter_container(M, 'a', "{qv}");
+			while (sd_bus_message_enter_container(M, 'e', "qv") > 0)
+			{
+				uint16_t Company = 0;
+				const void* Data = nullptr;
+				size_t Size = 0;
+				sd_bus_message_read_basic(M, 'q', &Company);
+				sd_bus_message_enter_container(M, 'v', "ay");
+				if (sd_bus_message_read_array(M, 'y', &Data, &Size) >= 0 && Company == NintendoCompanyId)
+				{
+					AddAdvertisement(List, Address, static_cast<const uint8_t*>(Data), Size);
+				}
+				sd_bus_message_exit_container(M);
+				sd_bus_message_exit_container(M);
+			}
+			sd_bus_message_exit_container(M);
+			sd_bus_message_exit_container(M);
+		}
+
+		void ReadProperties(sd_bus_message* M, uint64_t Address, std::vector<JoyCon2Scanner::Found>& List)
+		{
+			if (sd_bus_message_enter_container(M, 'a', "{sv}") <= 0)
+			{
+				return;
+			}
+			while (sd_bus_message_enter_container(M, 'e', "sv") > 0)
+			{
+				const char* Name = "";
+				sd_bus_message_read_basic(M, 's', &Name);
+				if (std::strcmp(Name, "ManufacturerData") == 0)
+				{
+					ReadManufacturerData(M, Address, List);
+				}
+				else
+				{
+					sd_bus_message_skip(M, "v");
+				}
+				sd_bus_message_exit_container(M);
+			}
+			sd_bus_message_exit_container(M);
+		}
+
+		// A device that was already known sent something.
+		int OnPropertiesChanged(sd_bus_message* M, void* List, sd_bus_error*)
+		{
+			const char* Interface = nullptr;
+			sd_bus_message_read_basic(M, 's', &Interface);
+			ReadProperties(M, AddressFromPath(sd_bus_message_get_path(M)), *static_cast<std::vector<JoyCon2Scanner::Found>*>(List));
+			return 0;
+		}
+
+		// A device was heard for the first time.
+		int OnInterfacesAdded(sd_bus_message* M, void* List, sd_bus_error*)
+		{
+			const char* Path = nullptr;
+			sd_bus_message_read_basic(M, 'o', &Path);
+			const uint64_t Address = AddressFromPath(Path);
+			if (sd_bus_message_enter_container(M, 'a', "{sa{sv}}") > 0)
+			{
+				while (sd_bus_message_enter_container(M, 'e', "sa{sv}") > 0)
+				{
+					const char* Interface = nullptr;
+					sd_bus_message_read_basic(M, 's', &Interface);
+					ReadProperties(M, Address, *static_cast<std::vector<JoyCon2Scanner::Found>*>(List));
+					sd_bus_message_exit_container(M);
+				}
+				sd_bus_message_exit_container(M);
+			}
+			return 0;
+		}
+	}
+
+	struct JoyCon2Scanner::Impl
+	{
+		sd_bus* Bus = nullptr;
+		std::string Adapter; // the Bluetooth adapter that is searching
+		std::vector<Found> List;
+
+		~Impl() { Close(); }
+
+		void Close()
+		{
+			Bus = sd_bus_flush_close_unref(Bus); // also ends the search
+			Adapter.clear();
+		}
+
+		bool Open()
+		{
+			return sd_bus_open_system(&Bus) >= 0
+				&& sd_bus_set_method_call_timeout(Bus, CallTimeoutMicroseconds) >= 0
+				&& sd_bus_match_signal(Bus, nullptr, "org.bluez", nullptr,
+					"org.freedesktop.DBus.Properties", "PropertiesChanged", OnPropertiesChanged, &List) >= 0
+				&& sd_bus_match_signal(Bus, nullptr, "org.bluez", nullptr,
+					"org.freedesktop.DBus.ObjectManager", "InterfacesAdded", OnInterfacesAdded, &List) >= 0;
+		}
+
+		// Asking again while it's already searching is harmless: bluetoothd answers "in progress".
+		bool StartSearch(const std::string& Path)
+		{
+			sd_bus_error Error = SD_BUS_ERROR_NULL;
+			const int Result = sd_bus_call_method(Bus, "org.bluez", Path.c_str(), "org.bluez.Adapter1", "StartDiscovery", &Error, nullptr, "");
+			const bool bSearching = Result >= 0 || sd_bus_error_has_name(&Error, "org.bluez.Error.InProgress");
+			sd_bus_error_free(&Error);
+			return bSearching;
+		}
+	};
+
+	JoyCon2Scanner::JoyCon2Scanner()
+		: Self(std::make_unique<Impl>())
+	{
+	}
+
+	JoyCon2Scanner::~JoyCon2Scanner() = default;
+
+	bool JoyCon2Scanner::EnsureRunning()
+	{
+		if (!Self->Bus && !Self->Open())
+		{
+			Self->Close();
+			return false;
+		}
+
+		if (Self->Adapter.empty())
+		{
+			for (int Index = 0; Index < MaxAdapters && Self->Adapter.empty(); ++Index)
+			{
+				const std::string Path = "/org/bluez/hci" + std::to_string(Index);
+				// Report every advertisement, not just the first, so a controller that comes back is noticed.
+				sd_bus_call_method(Self->Bus, "org.bluez", Path.c_str(), "org.bluez.Adapter1", "SetDiscoveryFilter", nullptr, nullptr,
+					"a{sv}", 2, "Transport", "s", "le", "DuplicateData", "b", 1);
+				if (Self->StartSearch(Path))
+				{
+					Self->Adapter = Path;
+				}
+			}
+		}
+		else if (!Self->StartSearch(Self->Adapter))
+		{
+			Self->Adapter.clear(); // Bluetooth was switched off
+		}
+
+		// Delivers the waiting messages to the two functions above.
+		int Result = 0;
+		while ((Result = sd_bus_process(Self->Bus, nullptr)) > 0) {}
+		if (Result < 0 || Self->Adapter.empty())
+		{
+			Self->Close();
+			return false;
+		}
+		return true;
+	}
+
+	std::vector<JoyCon2Scanner::Found> JoyCon2Scanner::TakeFound()
+	{
+		std::vector<Found> Result;
+		Result.swap(Self->List);
+		return Result;
+	}
+}

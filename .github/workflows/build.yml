@@ -1,0 +1,105 @@
+# Every push: checks that the Windows and Linux versions still build.
+# To publish an update: GitHub > Actions > Build > Run workflow, then type the new version number.
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New version number, like 0.2.0"
+        required: true
+      notes:
+        description: "What's new? (shown in the update pop-up)"
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version || '0.0.0' }}
+  NOTES: ${{ inputs.notes }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: ubuntu-24.04
+            name: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check the version number
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must be three numbers with dots, like 0.2.0"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libudev-dev libsystemd-dev libdbus-1-dev libx11-dev libxext-dev \
+            libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev libdecor-0-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+            -DJOYCONHUB_VERSION="$VERSION" \
+            -DJOYCONHUB_UPDATE_URL="https://github.com/$GITHUB_REPOSITORY/releases" \
+            -DJOYCONHUB_BUILD_C_LIBRARY=ON
+          cmake --build build --config Release --parallel 4
+          cmake --install build --config Release --prefix pkg/app --component app
+          cmake --install build --config Release --prefix pkg/joycon-c --component capi
+
+      - name: Package for Windows
+        if: runner.os == 'Windows'
+        run: |
+          mkdir release
+          cp pkg/app/JoyConHub.exe release/
+          cd pkg/joycon-c && cmake -E tar cf ../../release/joycon-c-windows.zip --format=zip .
+
+      - name: Package for Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir release
+          cp pkg/app/JoyConHub release/JoyConHub-linux
+          tar czf release/JoyConHub-linux.tar.gz -C pkg/app .
+          tar czf release/joycon-c-linux.tar.gz -C pkg/joycon-c .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: release
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          printf '%s\n%s\n' "$VERSION" "$NOTES" > release/latest.txt
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "Joy Con HUB $VERSION" --notes "$NOTES" --latest
