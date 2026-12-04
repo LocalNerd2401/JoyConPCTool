@@ -43,6 +43,15 @@ namespace
 		return true;
 	}
 
+	struct LicenseText
+	{
+		const char* Name;
+		const char* Text;
+	};
+	const LicenseText Licenses[] = {
+#include "Licenses.inl" // written by app/CMakeLists.txt
+	};
+
 	ImVec2 Project(const Vec3& P, ImVec2 Center, float Scale)
 	{
 		// Fixed 3/4 view: rotate the world a little so all three axes are readable.
@@ -196,6 +205,7 @@ void HubUI::Draw(float DeltaSeconds)
 
 	ImGui::BeginChild("DeviceList", ImVec2(270.f, -LogHeight), ImGuiChildFlags_Borders);
 	DrawDeviceList(Devices);
+	DrawLicenses();
 	ImGui::EndChild();
 
 	ImGui::SameLine();
@@ -844,6 +854,40 @@ void HubUI::DrawMouseTab(DeviceView& View, const JoyState& State)
 	ImDrawList* Draw = ImGui::GetWindowDrawList();
 	Draw->AddRectFilled(Origin, ImVec2(Origin.x + Size.x, Origin.y + Size.y), IM_COL32(14, 16, 34, 255), 6.f);
 	Draw->AddCircleFilled(ImVec2(Origin.x + Size.x * 0.5f + View.MouseX, Origin.y + Size.y * 0.5f + View.MouseY), 9.f, ColGood);
+}
+
+void HubUI::DrawLicenses()
+{
+	// Bottom of the controller list
+	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(),
+		ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - ImGui::GetTextLineHeight()));
+	if (ImGui::SmallButton("Licenses"))
+	{
+		ImGui::OpenPopup("Licenses##popup");
+	}
+
+	const ImGuiViewport* Viewport = ImGui::GetMainViewport();
+	ImGui::SetNextWindowPos(Viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(ImVec2(Viewport->WorkSize.x * 0.6f, Viewport->WorkSize.y * 0.8f));
+	if (ImGui::BeginPopupModal("Licenses##popup", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
+	{
+		ImGui::TextWrapped("Joy Con HUB uses these free libraries.");
+		ImGui::BeginChild("Text", ImVec2(0.f, -ImGui::GetFrameHeightWithSpacing()), ImGuiChildFlags_Borders);
+		ImGui::PushTextWrapPos(0.f);
+		for (const LicenseText& License : Licenses)
+		{
+			ImGui::SeparatorText(License.Name);
+			ImGui::TextUnformatted(License.Text);
+			ImGui::Spacing();
+		}
+		ImGui::PopTextWrapPos();
+		ImGui::EndChild();
+		if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+		{
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::EndPopup();
+	}
 }
 
 void HubUI::DrawLog()

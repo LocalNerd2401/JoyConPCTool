@@ -74,6 +74,7 @@ private:
 	void DrawRumbleTab(JoyConCore::Device& Dev, DeviceView& View, float DeltaSeconds);
 	void DrawLightsTab(JoyConCore::Device& Dev, DeviceView& View);
 	void DrawMouseTab(DeviceView& View, const JoyConCore::JoyState& State);
+	void DrawLicenses();
 	void DrawLog();
 
 	void Log(const std::string& Line);
