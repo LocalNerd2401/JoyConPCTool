@@ -194,7 +194,6 @@ namespace JoyConCore
 		hid_free_enumeration(List);
 
 		// Joy-Con 2 / Pro Controller 2: heard over Bluetooth LE while in pairing mode.
-		bSearchingForJoyCon2 = Scanner->EnsureRunning();
 		for (const JoyCon2Scanner::Found& Found : Scanner->TakeFound())
 		{
 			if (!ShouldConnect(JoyCon2Device::MakeId(Found.Address)))
@@ -205,5 +204,17 @@ namespace JoyConCore
 			Dev->Start();
 			AddDevice(std::move(Dev));
 		}
+
+		auto Search = JoyCon2Scanner::ESearch::Constant;
+		for (const auto& Dev : GetDevices())
+		{
+			if (Dev->GetStatus() == EDeviceStatus::Connecting)
+			{
+				Search = JoyCon2Scanner::ESearch::Off;
+				break;
+			}
+			Search = JoyCon2Scanner::ESearch::Brief;
+		}
+		bSearchingForJoyCon2 = Scanner->EnsureRunning(Search);
 	}
 }

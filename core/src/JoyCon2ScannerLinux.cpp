@@ -7,9 +7,13 @@
 #include <systemd/sd-bus.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace JoyConCore
 {
@@ -18,6 +22,14 @@ namespace JoyConCore
 		constexpr uint16_t NintendoCompanyId = 0x0553;
 		constexpr uint64_t CallTimeoutMicroseconds = 2'000'000;
 		constexpr int MaxAdapters = 4;
+
+		// Searching takes up the whole Bluetooth radio, and Linux drops a controller it hasn't heard for 0.42
+		// seconds. So while one is connected, searches must stay well below that.
+		using Clock = std::chrono::steady_clock;
+		constexpr auto BriefSearch = std::chrono::milliseconds(200);
+		constexpr auto BriefSearchInterval = std::chrono::seconds(2);
+		constexpr auto CheckInterval = std::chrono::seconds(1);
+		constexpr auto Tick = std::chrono::milliseconds(20);
 
 		// ".../dev_AA_BB_CC_DD_EE_FF" -> 0xAABBCCDDEEFF, or 0 for anything else
 		uint64_t AddressFromPath(const char* Path)
@@ -126,18 +138,57 @@ namespace JoyConCore
 		}
 	}
 
+	// Has its own thread, because brief searches need exact timing. Only that thread uses the bus.
 	struct JoyCon2Scanner::Impl
 	{
-		sd_bus* Bus = nullptr;
-		std::string Adapter; // the Bluetooth adapter that is searching
-		std::vector<Found> List;
+		std::atomic<ESearch> Search{ ESearch::Constant };
+		std::atomic<bool> bAvailable{ true };
+		std::atomic<bool> bStop{ false };
+		std::mutex Mutex;
+		std::vector<Found> List; // guarded by Mutex
 
-		~Impl() { Close(); }
+		sd_bus* Bus = nullptr;
+		std::string Adapter; // the Bluetooth adapter that searches
+		bool bSearching = false;
+		std::thread Thread;
+
+		Impl() : Thread([this] { Run(); }) {}
+
+		~Impl()
+		{
+			bStop = true;
+			Thread.join();
+		}
+
+		void Run()
+		{
+			Clock::time_point LastChange{};
+			while (!bStop)
+			{
+				const ESearch Wanted = Search;
+				const auto Elapsed = Clock::now() - LastChange;
+				if (bSearching && (Wanted == ESearch::Off || (Wanted == ESearch::Brief && Elapsed >= BriefSearch)))
+				{
+					StopSearch();
+					LastChange = Clock::now();
+				}
+				else if ((Wanted == ESearch::Constant && Elapsed >= CheckInterval)
+					|| (Wanted == ESearch::Brief && !bSearching && Elapsed >= BriefSearchInterval))
+				{
+					bSearching = StartSearch();
+					bAvailable = bSearching;
+					LastChange = Clock::now();
+				}
+				Listen();
+			}
+			Close();
+		}
 
 		void Close()
 		{
 			Bus = sd_bus_flush_close_unref(Bus); // also ends the search
 			Adapter.clear();
+			bSearching = false;
 		}
 
 		bool Open()
@@ -150,14 +201,75 @@ namespace JoyConCore
 					"org.freedesktop.DBus.ObjectManager", "InterfacesAdded", OnInterfacesAdded, &List) >= 0;
 		}
 
+		// Delivers the waiting messages to the two functions above.
+		void Listen()
+		{
+			if (!Bus)
+			{
+				std::this_thread::sleep_for(Tick);
+				return;
+			}
+			sd_bus_wait(Bus, std::chrono::microseconds(Tick).count());
+			int Result = 0;
+			{
+				std::lock_guard<std::mutex> Lock(Mutex);
+				while ((Result = sd_bus_process(Bus, nullptr)) > 0) {}
+			}
+			if (Result < 0)
+			{
+				Close();
+			}
+		}
+
+		// Also checks that a running search is still on: Bluetooth may have been switched off.
+		bool StartSearch()
+		{
+			if (!Bus && !Open())
+			{
+				Close();
+				return false;
+			}
+			if (!Adapter.empty() && StartSearch(Adapter))
+			{
+				return true;
+			}
+			Adapter.clear();
+			bSearching = false;
+			for (int Index = 0; Index < MaxAdapters; ++Index)
+			{
+				const std::string Path = "/org/bluez/hci" + std::to_string(Index);
+				if (StartSearch(Path))
+				{
+					Adapter = Path;
+					return true;
+				}
+			}
+			return false;
+		}
+
 		// Asking again while it's already searching is harmless: bluetoothd answers "in progress".
 		bool StartSearch(const std::string& Path)
 		{
+			if (!bSearching)
+			{
+				// Report every advertisement, not just the first, so a controller that comes back is noticed.
+				sd_bus_call_method(Bus, "org.bluez", Path.c_str(), "org.bluez.Adapter1", "SetDiscoveryFilter", nullptr, nullptr,
+					"a{sv}", 2, "Transport", "s", "le", "DuplicateData", "b", 1);
+			}
 			sd_bus_error Error = SD_BUS_ERROR_NULL;
 			const int Result = sd_bus_call_method(Bus, "org.bluez", Path.c_str(), "org.bluez.Adapter1", "StartDiscovery", &Error, nullptr, "");
-			const bool bSearching = Result >= 0 || sd_bus_error_has_name(&Error, "org.bluez.Error.InProgress");
+			const bool bStarted = Result >= 0 || sd_bus_error_has_name(&Error, "org.bluez.Error.InProgress");
 			sd_bus_error_free(&Error);
-			return bSearching;
+			return bStarted;
+		}
+
+		void StopSearch()
+		{
+			if (sd_bus_call_method(Bus, "org.bluez", Adapter.c_str(), "org.bluez.Adapter1", "StopDiscovery", nullptr, nullptr, "") < 0)
+			{
+				Close(); // ends it for sure
+			}
+			bSearching = false;
 		}
 	};
 
@@ -168,47 +280,16 @@ namespace JoyConCore
 
 	JoyCon2Scanner::~JoyCon2Scanner() = default;
 
-	bool JoyCon2Scanner::EnsureRunning()
+	bool JoyCon2Scanner::EnsureRunning(ESearch Search)
 	{
-		if (!Self->Bus && !Self->Open())
-		{
-			Self->Close();
-			return false;
-		}
-
-		if (Self->Adapter.empty())
-		{
-			for (int Index = 0; Index < MaxAdapters && Self->Adapter.empty(); ++Index)
-			{
-				const std::string Path = "/org/bluez/hci" + std::to_string(Index);
-				// Report every advertisement, not just the first, so a controller that comes back is noticed.
-				sd_bus_call_method(Self->Bus, "org.bluez", Path.c_str(), "org.bluez.Adapter1", "SetDiscoveryFilter", nullptr, nullptr,
-					"a{sv}", 2, "Transport", "s", "le", "DuplicateData", "b", 1);
-				if (Self->StartSearch(Path))
-				{
-					Self->Adapter = Path;
-				}
-			}
-		}
-		else if (!Self->StartSearch(Self->Adapter))
-		{
-			Self->Adapter.clear(); // Bluetooth was switched off
-		}
-
-		// Delivers the waiting messages to the two functions above.
-		int Result = 0;
-		while ((Result = sd_bus_process(Self->Bus, nullptr)) > 0) {}
-		if (Result < 0 || Self->Adapter.empty())
-		{
-			Self->Close();
-			return false;
-		}
-		return true;
+		Self->Search = Search;
+		return Self->bAvailable;
 	}
 
 	std::vector<JoyCon2Scanner::Found> JoyCon2Scanner::TakeFound()
 	{
 		std::vector<Found> Result;
+		std::lock_guard<std::mutex> Lock(Self->Mutex);
 		Result.swap(Self->List);
 		return Result;
 	}

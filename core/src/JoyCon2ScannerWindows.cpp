@@ -90,7 +90,7 @@ namespace JoyConCore
 		Self->Close();
 	}
 
-	bool JoyCon2Scanner::EnsureRunning()
+	bool JoyCon2Scanner::EnsureRunning(ESearch)
 	{
 		try
 		{

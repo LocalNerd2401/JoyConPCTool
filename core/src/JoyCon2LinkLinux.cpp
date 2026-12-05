@@ -83,6 +83,7 @@ namespace JoyConCore
 		const std::atomic<bool>& bStop;
 		int Socket = -1;
 		bool bDisconnected = false;
+		std::string LostReason; // in Linux's words, e.g. "Connection timed out"
 		std::deque<Report> Reports;
 		std::deque<std::vector<uint8_t>> Replies;
 		std::vector<uint8_t> Answer; // to the request we're waiting on
@@ -156,14 +157,21 @@ namespace JoyConCore
 			}
 		}
 
+		[[noreturn]] void ThrowLost(const char* Message) const
+		{
+			throw std::runtime_error(LostReason.empty() ? Message : std::string(Message) + " (" + LostReason + ")");
+		}
+
 		void Send(const std::vector<uint8_t>& Packet)
 		{
 			const auto Deadline = Clock::now() + AnswerTimeout;
 			while (send(Socket, Packet.data(), Packet.size(), MSG_NOSIGNAL) < 0)
 			{
-				if ((errno != EAGAIN && errno != EINTR) || bStop || Clock::now() > Deadline)
+				const int Error = errno;
+				if ((Error != EAGAIN && Error != EINTR) || bStop || Clock::now() > Deadline)
 				{
-					throw std::runtime_error("The Bluetooth connection was lost");
+					LostReason = std::strerror(Error);
+					ThrowLost("The Bluetooth connection was lost");
 				}
 				Wait(POLLOUT, Clock::now() + std::chrono::milliseconds(20));
 			}
@@ -198,6 +206,10 @@ namespace JoyConCore
 				else
 				{
 					bDisconnected = Size == 0 || errno != EAGAIN;
+					if (Size < 0 && bDisconnected)
+					{
+						LostReason = std::strerror(errno);
+					}
 					return;
 				}
 			}
@@ -241,7 +253,7 @@ namespace JoyConCore
 			{
 				if (bDisconnected)
 				{
-					throw std::runtime_error("The controller hung up during setup. Hold SYNC to try again");
+					ThrowLost("The connection was lost during setup. Hold SYNC to try again");
 				}
 				if (bStop || Clock::now() > Deadline)
 				{
@@ -345,7 +357,7 @@ namespace JoyConCore
 		{
 			if (Self->bDisconnected)
 			{
-				throw std::runtime_error("The controller hung up during setup. Hold SYNC to try again");
+				Self->ThrowLost("The connection was lost during setup. Hold SYNC to try again");
 			}
 			if (Clock::now() >= Deadline)
 			{
@@ -380,6 +392,10 @@ namespace JoyConCore
 		Out.clear();
 		Out.swap(Self->Reports);
 		Self->Replies.clear();
-		return !Self->bDisconnected;
+		if (Self->bDisconnected)
+		{
+			Self->ThrowLost("Controller turned off or out of range");
+		}
+		return true;
 	}
 }
