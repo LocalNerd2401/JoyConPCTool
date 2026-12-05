@@ -7,6 +7,7 @@
 #include <csignal>
 #include <cstring>
 #include <exception>
+#include <initializer_list>
 
 #ifdef _WIN32
 #include <io.h>
