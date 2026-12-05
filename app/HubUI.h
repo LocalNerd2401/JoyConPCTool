@@ -10,10 +10,12 @@
 #include <map>
 #include <string>
 
+class Reporter;
+
 class HubUI
 {
 public:
-	explicit HubUI(JoyConCore::Manager& InManager);
+	HubUI(JoyConCore::Manager& InManager, Reporter& InReport);
 
 	void Draw(float DeltaSeconds);
 
@@ -75,12 +77,13 @@ private:
 	void DrawRumbleTab(JoyConCore::Device& Dev, DeviceView& View, float DeltaSeconds);
 	void DrawLightsTab(JoyConCore::Device& Dev, DeviceView& View);
 	void DrawMouseTab(DeviceView& View, const JoyConCore::JoyState& State);
-	void DrawLicenses();
+	void DrawFooter();
 	void DrawLog();
 
 	void Log(const std::string& Line);
 
 	JoyConCore::Manager& Manager;
+	Reporter& Report;
 	std::map<std::string, DeviceView> Views;
 	std::string SelectedId;
 	std::deque<std::string> LogLines;

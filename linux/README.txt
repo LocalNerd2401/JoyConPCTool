@@ -24,6 +24,7 @@ Joy-Con 2 and Pro Controller 2
   If it connects and then drops, close your Bluetooth settings window: it keeps searching, which can cut the
   controller off. If that doesn't help, add this line in the same place, and restart Bluetooth the same way:
        ConnectionSupervisionTimeout=200
-  Still dropping? The log at the bottom of the app says why.
+  Still dropping? Click Settings in the app, and try it with "Look for more Joy-Con 2" off. Also switch on
+  "Record reports", and send us the newest file from the reports folder.
 
 Close Steam first, because it uses the same controllers.

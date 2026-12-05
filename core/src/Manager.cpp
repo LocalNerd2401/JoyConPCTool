@@ -213,7 +213,7 @@ namespace JoyConCore
 				Search = JoyCon2Scanner::ESearch::Off;
 				break;
 			}
-			Search = JoyCon2Scanner::ESearch::Brief;
+			Search = bSearchWhileConnected ? JoyCon2Scanner::ESearch::Brief : JoyCon2Scanner::ESearch::Off;
 		}
 		bSearchingForJoyCon2 = Scanner->EnsureRunning(Search);
 	}

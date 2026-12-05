@@ -1,6 +1,7 @@
 #include "HubUI.h"
 
 #include "ControllerArt.h"
+#include "Reporter.h"
 
 #include "imgui.h"
 
@@ -64,8 +65,9 @@ namespace
 	}
 }
 
-HubUI::HubUI(JoyConCore::Manager& InManager)
+HubUI::HubUI(JoyConCore::Manager& InManager, Reporter& InReport)
 	: Manager(InManager)
+	, Report(InReport)
 {
 	Log("Joy Con HUB started. Pick a controller on the left to test it.");
 }
@@ -203,7 +205,7 @@ void HubUI::Draw(float DeltaSeconds)
 
 	ImGui::BeginChild("DeviceList", ImVec2(270.f, -LogHeight), ImGuiChildFlags_Borders);
 	DrawDeviceList(Devices);
-	DrawLicenses();
+	DrawFooter();
 	ImGui::EndChild();
 
 	ImGui::SameLine();
@@ -854,11 +856,16 @@ void HubUI::DrawMouseTab(DeviceView& View, const JoyState& State)
 	Draw->AddCircleFilled(ImVec2(Origin.x + Size.x * 0.5f + View.MouseX, Origin.y + Size.y * 0.5f + View.MouseY), 9.f, ColGood);
 }
 
-void HubUI::DrawLicenses()
+void HubUI::DrawFooter()
 {
 	// Bottom of the controller list
 	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(),
 		ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - ImGui::GetTextLineHeight()));
+	if (ImGui::SmallButton("Settings"))
+	{
+		Report.OpenSettings();
+	}
+	ImGui::SameLine();
 	if (ImGui::SmallButton("Licenses"))
 	{
 		ImGui::OpenPopup("Licenses##popup");

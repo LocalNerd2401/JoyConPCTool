@@ -2,8 +2,10 @@ add_executable(JoyConHub
 	main.cpp
 	HubUI.cpp
 	ControllerArt.cpp
-	Updater.cpp)
-set_source_files_properties(Updater.cpp PROPERTIES COMPILE_DEFINITIONS
+	Updater.cpp
+	Reporter.cpp
+	CrashCatcher.cpp)
+set_source_files_properties(Updater.cpp Reporter.cpp PROPERTIES COMPILE_DEFINITIONS
 	"_CRT_SECURE_NO_WARNINGS;JOYCONHUB_VERSION=\"${JOYCONHUB_VERSION}\";JOYCONHUB_UPDATE_URL=\"${JOYCONHUB_UPDATE_URL}\"")
 
 # Licenses of the libraries inside the app, shown by its Licenses button. New library = new line here.
@@ -29,6 +31,13 @@ target_include_directories(JoyConHub PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 # No console window in the version people download
 set_target_properties(JoyConHub PROPERTIES WIN32_EXECUTABLE $<NOT:$<CONFIG:Debug>>)
+
+# For crash reports. Windows: function names go into JoyConHub.pdb. Linux: they stay in the app.
+if(MSVC)
+	target_link_options(JoyConHub PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+else()
+	set_target_properties(JoyConHub PROPERTIES ENABLE_EXPORTS ON)
+endif()
 
 # App icon (Explorer, taskbar and window). Drawn by assets/make_icon.ps1.
 if(WIN32)

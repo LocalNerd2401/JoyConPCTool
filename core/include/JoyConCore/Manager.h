@@ -38,6 +38,9 @@ namespace JoyConCore
 		// False while Joy-Con 2 can't be found, usually because Bluetooth is off.
 		bool IsSearchingForJoyCon2() const { return bSearchingForJoyCon2; }
 
+		// Linux only: when off, the search for Joy-Con 2 ends once a controller is connected.
+		void SetSearchWhileConnected(bool bEnabled) { bSearchWhileConnected = bEnabled; }
+
 	private:
 		void Rescan();
 		bool ShouldConnect(const std::string& Id); // not connected already, and not waiting to retry
@@ -47,6 +50,7 @@ namespace JoyConCore
 
 		bool bInitialized = false;
 		bool bSearchingForJoyCon2 = false;
+		bool bSearchWhileConnected = true;
 		std::unique_ptr<JoyCon2Scanner> Scanner;
 		mutable std::mutex DevicesMutex;
 		std::vector<std::shared_ptr<Device>> Devices;

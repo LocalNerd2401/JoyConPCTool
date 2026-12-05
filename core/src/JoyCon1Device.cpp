@@ -5,6 +5,8 @@
 //   JibbSmart/JoyShockLibrary (axis convention, calibration constants)
 #include "JoyCon1Device.h"
 
+#include "JoyConCore/Log.h"
+
 #include "GamepadMotion.hpp"
 #include <hidapi.h>
 
@@ -106,6 +108,7 @@ namespace JoyConCore
 
 	void JoyCon1Device::SetStatus(EDeviceStatus NewStatus, const std::string& Detail)
 	{
+		LogEvent(std::string(ToString(Type)) + ": " + ToString(NewStatus) + (Detail.empty() ? "" : " - " + Detail));
 		std::lock_guard<std::mutex> Lock(Mutex);
 		Status = NewStatus;
 		StatusDetail = Detail;
@@ -153,6 +156,7 @@ namespace JoyConCore
 			}
 			if (Read > 0)
 			{
+				LogGap(ToString(Type), Now - LastPacket);
 				LastPacket = Now;
 				if (Buf[0] == 0x30 && Read >= 49)
 				{

@@ -3,15 +3,18 @@
 #include "JoyCon2Scanner.h"
 
 #include "JoyCon2Protocol.h"
+#include "JoyConCore/Log.h"
 
 #include <systemd/sd-bus.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -31,6 +34,12 @@ namespace JoyConCore
 		constexpr auto CheckInterval = std::chrono::seconds(1);
 		constexpr auto Tick = std::chrono::milliseconds(20);
 
+		struct Heard
+		{
+			std::vector<JoyCon2Scanner::Found> List; // since the last TakeFound()
+			std::set<uint64_t> Controllers;          // every controller so far, for the log
+		};
+
 		// ".../dev_AA_BB_CC_DD_EE_FF" -> 0xAABBCCDDEEFF, or 0 for anything else
 		uint64_t AddressFromPath(const char* Path)
 		{
@@ -44,23 +53,35 @@ namespace JoyConCore
 			return Hex.size() == 12 ? std::strtoull(Hex.c_str(), nullptr, 16) : 0;
 		}
 
-		void AddAdvertisement(std::vector<JoyCon2Scanner::Found>& List, uint64_t Address, const uint8_t* Data, size_t Size)
+		// Other people's devices stay anonymous.
+		std::string LogName(const Heard& H, uint64_t Address)
+		{
+			char Text[32] = "another device";
+			if (H.Controllers.count(Address))
+			{
+				std::snprintf(Text, sizeof(Text), "controller %04X", static_cast<unsigned>(Address & 0xFFFF));
+			}
+			return Text;
+		}
+
+		void AddAdvertisement(Heard& H, uint64_t Address, const uint8_t* Data, size_t Size)
 		{
 			JoyCon2Protocol::Advertisement Ad;
 			if (!Address || !JoyCon2Protocol::ParseAdvertisement(Data, Size, Ad) || Ad.bCallingConsole)
 			{
 				return;
 			}
-			const bool bListed = std::any_of(List.begin(), List.end(),
+			H.Controllers.insert(Address);
+			const bool bListed = std::any_of(H.List.begin(), H.List.end(),
 				[&](const JoyCon2Scanner::Found& F) { return F.Address == Address; });
 			if (!bListed)
 			{
-				List.push_back({ Address, Ad.Type });
+				H.List.push_back({ Address, Ad.Type });
 			}
 		}
 
 		// Company ID -> bytes. Broken messages just end the loops.
-		void ReadManufacturerData(sd_bus_message* M, uint64_t Address, std::vector<JoyCon2Scanner::Found>& List)
+		void ReadManufacturerData(sd_bus_message* M, uint64_t Address, Heard& H)
 		{
 			if (sd_bus_message_enter_container(M, 'v', "a{qv}") <= 0)
 			{
@@ -76,7 +97,7 @@ namespace JoyConCore
 				sd_bus_message_enter_container(M, 'v', "ay");
 				if (sd_bus_message_read_array(M, 'y', &Data, &Size) >= 0 && Company == NintendoCompanyId)
 				{
-					AddAdvertisement(List, Address, static_cast<const uint8_t*>(Data), Size);
+					AddAdvertisement(H, Address, static_cast<const uint8_t*>(Data), Size);
 				}
 				sd_bus_message_exit_container(M);
 				sd_bus_message_exit_container(M);
@@ -85,7 +106,7 @@ namespace JoyConCore
 			sd_bus_message_exit_container(M);
 		}
 
-		void ReadProperties(sd_bus_message* M, uint64_t Address, std::vector<JoyCon2Scanner::Found>& List)
+		void ReadProperties(sd_bus_message* M, uint64_t Address, Heard& H, bool bLogChanges)
 		{
 			if (sd_bus_message_enter_container(M, 'a', "{sv}") <= 0)
 			{
@@ -97,7 +118,17 @@ namespace JoyConCore
 				sd_bus_message_read_basic(M, 's', &Name);
 				if (std::strcmp(Name, "ManufacturerData") == 0)
 				{
-					ReadManufacturerData(M, Address, List);
+					ReadManufacturerData(M, Address, H);
+				}
+				else if (bLogChanges && (std::strcmp(Name, "Connected") == 0 || std::strcmp(Name, "Discovering") == 0))
+				{
+					const bool bDevice = std::strcmp(Name, "Connected") == 0;
+					int Value = 0;
+					sd_bus_message_enter_container(M, 'v', "b");
+					sd_bus_message_read_basic(M, 'b', &Value);
+					sd_bus_message_exit_container(M);
+					LogEvent("Bluetooth: " + (bDevice ? LogName(H, Address) + (Value ? " connected" : " disconnected")
+						: std::string(Value ? "search on" : "search off")));
 				}
 				else
 				{
@@ -109,16 +140,16 @@ namespace JoyConCore
 		}
 
 		// A device that was already known sent something.
-		int OnPropertiesChanged(sd_bus_message* M, void* List, sd_bus_error*)
+		int OnPropertiesChanged(sd_bus_message* M, void* H, sd_bus_error*)
 		{
 			const char* Interface = nullptr;
 			sd_bus_message_read_basic(M, 's', &Interface);
-			ReadProperties(M, AddressFromPath(sd_bus_message_get_path(M)), *static_cast<std::vector<JoyCon2Scanner::Found>*>(List));
+			ReadProperties(M, AddressFromPath(sd_bus_message_get_path(M)), *static_cast<Heard*>(H), true);
 			return 0;
 		}
 
 		// A device was heard for the first time.
-		int OnInterfacesAdded(sd_bus_message* M, void* List, sd_bus_error*)
+		int OnInterfacesAdded(sd_bus_message* M, void* H, sd_bus_error*)
 		{
 			const char* Path = nullptr;
 			sd_bus_message_read_basic(M, 'o', &Path);
@@ -129,11 +160,33 @@ namespace JoyConCore
 				{
 					const char* Interface = nullptr;
 					sd_bus_message_read_basic(M, 's', &Interface);
-					ReadProperties(M, Address, *static_cast<std::vector<JoyCon2Scanner::Found>*>(List));
+					ReadProperties(M, Address, *static_cast<Heard*>(H), false);
 					sd_bus_message_exit_container(M);
 				}
 				sd_bus_message_exit_container(M);
 			}
+			return 0;
+		}
+
+		// The system forgot a device, which also disconnects it.
+		int OnInterfacesRemoved(sd_bus_message* M, void* H, sd_bus_error*)
+		{
+			const char* Path = nullptr;
+			sd_bus_message_read_basic(M, 'o', &Path);
+			const uint64_t Address = AddressFromPath(Path);
+			if (static_cast<Heard*>(H)->Controllers.count(Address))
+			{
+				LogEvent("Bluetooth: " + LogName(*static_cast<Heard*>(H), Address) + " removed by the system");
+			}
+			return 0;
+		}
+
+		// Only newer systems say why.
+		int OnDisconnected(sd_bus_message* M, void* H, sd_bus_error*)
+		{
+			const char* Reason = "";
+			sd_bus_message_read_basic(M, 's', &Reason);
+			LogEvent("Bluetooth: " + LogName(*static_cast<Heard*>(H), AddressFromPath(sd_bus_message_get_path(M))) + " disconnected, " + Reason);
 			return 0;
 		}
 	}
@@ -145,7 +198,7 @@ namespace JoyConCore
 		std::atomic<bool> bAvailable{ true };
 		std::atomic<bool> bStop{ false };
 		std::mutex Mutex;
-		std::vector<Found> List; // guarded by Mutex
+		Heard Devices; // guarded by Mutex
 
 		sd_bus* Bus = nullptr;
 		std::string Adapter; // the Bluetooth adapter that searches
@@ -196,9 +249,13 @@ namespace JoyConCore
 			return sd_bus_open_system(&Bus) >= 0
 				&& sd_bus_set_method_call_timeout(Bus, CallTimeoutMicroseconds) >= 0
 				&& sd_bus_match_signal(Bus, nullptr, "org.bluez", nullptr,
-					"org.freedesktop.DBus.Properties", "PropertiesChanged", OnPropertiesChanged, &List) >= 0
+					"org.freedesktop.DBus.Properties", "PropertiesChanged", OnPropertiesChanged, &Devices) >= 0
 				&& sd_bus_match_signal(Bus, nullptr, "org.bluez", nullptr,
-					"org.freedesktop.DBus.ObjectManager", "InterfacesAdded", OnInterfacesAdded, &List) >= 0;
+					"org.freedesktop.DBus.ObjectManager", "InterfacesAdded", OnInterfacesAdded, &Devices) >= 0
+				&& sd_bus_match_signal(Bus, nullptr, "org.bluez", nullptr,
+					"org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", OnInterfacesRemoved, &Devices) >= 0
+				&& sd_bus_match_signal(Bus, nullptr, "org.bluez", nullptr,
+					"org.bluez.Device1", "Disconnected", OnDisconnected, &Devices) >= 0;
 		}
 
 		// Delivers the waiting messages to the two functions above.
@@ -290,7 +347,7 @@ namespace JoyConCore
 	{
 		std::vector<Found> Result;
 		std::lock_guard<std::mutex> Lock(Self->Mutex);
-		Result.swap(Self->List);
+		Result.swap(Self->Devices.List);
 		return Result;
 	}
 }

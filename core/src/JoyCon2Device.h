@@ -54,6 +54,7 @@ namespace JoyConCore
 		float MotionDeltaSeconds(uint32_t Timestamp, Clock::time_point Arrival);
 		void ApplyPendingRequests();
 		void SendRumbleReport(const RumbleParams& Params);
+		std::string LogName() const;
 		void SetStatus(EDeviceStatus NewStatus, const std::string& Detail);
 
 		const uint64_t Address;

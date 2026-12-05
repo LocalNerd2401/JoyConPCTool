@@ -10,6 +10,8 @@
 //   SDL SDL_hidapi_switch2.c (rumble, motion timing)
 #include "JoyCon2Device.h"
 
+#include "JoyConCore/Log.h"
+
 #include "GamepadMotion.hpp"
 
 #include <algorithm>
@@ -48,6 +50,11 @@ namespace JoyConCore
 		char Text[24];
 		std::snprintf(Text, sizeof(Text), "BLE:%012llX", static_cast<unsigned long long>(Address));
 		return Text;
+	}
+
+	std::string JoyCon2Device::LogName() const
+	{
+		return std::string(ToString(Type)) + " " + Id.substr(Id.size() - 4);
 	}
 
 	void JoyCon2Device::Start()
@@ -115,6 +122,7 @@ namespace JoyConCore
 
 	void JoyCon2Device::SetStatus(EDeviceStatus NewStatus, const std::string& Detail)
 	{
+		LogEvent(LogName() + ": " + ToString(NewStatus) + (Detail.empty() ? "" : " - " + Detail));
 		std::lock_guard<std::mutex> Lock(Mutex);
 		Status = NewStatus;
 		StatusDetail = Detail;
@@ -199,6 +207,7 @@ namespace JoyConCore
 			const bool bConnected = Link->WaitReports(std::chrono::milliseconds(4), Reports);
 			for (const JoyCon2Link::Report& Report : Reports)
 			{
+				LogGap(LogName(), Report.Arrival - LastPacket);
 				HandleReport(Report.Bytes, Report.Arrival);
 				LastPacket = Report.Arrival;
 			}
@@ -251,6 +260,7 @@ namespace JoyConCore
 				return true;
 			}
 		}
+		LogEvent(LogName() + ": no answer to command " + std::to_string(Command) + "/" + std::to_string(Subcommand));
 		return false;
 	}
 

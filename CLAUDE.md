@@ -16,6 +16,7 @@ Artem leads this project. He's a designer, not a programmer: he tests on real ha
 
 - **`capi/` is a thin C wrapper** around `Manager`/`Device`. No controller logic there. Keep `joycon.h` valid C and don't change the order of existing fields.
 - **Releases:** `.github/workflows/build.yml` builds Windows + Linux and publishes `latest.txt`, which `app/Updater` reads. The asset names `JoyConHub.exe`, `JoyConHub-linux` and `latest.txt` must never change, or installed copies stop updating.
+- **Problem reports:** `app/Reporter` writes them and holds the settings, `app/CrashCatcher` adds crashes. The core reports events with `LogEvent` (`Log.h`). Keep names and Bluetooth addresses out of them. `JoyConHub.pdb` from the same release turns crash addresses into function names.
 - **Joy-Con 2 has one backend per system:** `JoyCon2Link{Windows,Linux}.cpp` (moves bytes) and `JoyCon2Scanner{Windows,Linux}.cpp` (finds controllers). `JoyCon2Device` is shared, so fix controller behavior there.
 - **Linux:** Joy-Con 1 uses hidraw. Joy-Con 2 uses its own ATT socket, because bluetoothd's GATT client stalls: the controller never answers its secondary service discovery. Don't move it to BlueZ's GATT D-Bus API. Never search nonstop while a controller is connected: it can cut the controller off. Untested on a real Linux PC, only against a simulated controller.
 

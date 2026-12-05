@@ -69,6 +69,7 @@ jobs:
         run: |
           mkdir release
           cp pkg/app/JoyConHub.exe release/
+          cp build/app/Release/JoyConHub.pdb release/ # reads crash reports
           cd pkg/joycon-c && cmake -E tar cf ../../release/joycon-c-windows.zip --format=zip .
 
       - name: Package for Linux

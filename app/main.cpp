@@ -1,5 +1,6 @@
 // Joy Con HUB - entry point. SDL3 is used only for the window and renderer.
 #include "HubUI.h"
+#include "Reporter.h"
 #include "Updater.h"
 
 #include "imgui.h"
@@ -19,6 +20,7 @@ static int Fail(const char* What, const char* Reason)
 
 int main(int, char**)
 {
+	Reporter Report; // first, so it also records the rest starting and closing
 	JoyConCore::Manager Manager;
 	std::string Error;
 	if (!Manager.Initialize(&Error))
@@ -62,7 +64,7 @@ int main(int, char**)
 	ImGui_ImplSDL3_InitForSDLRenderer(Window, Renderer);
 	ImGui_ImplSDLRenderer3_Init(Renderer);
 
-	HubUI UI(Manager);
+	HubUI UI(Manager, Report);
 	Updater Update;
 
 	Uint64 LastTicks = SDL_GetTicksNS();
@@ -87,6 +89,9 @@ int main(int, char**)
 		const float DeltaSeconds = static_cast<float>(Now - LastTicks) / 1e9f;
 		LastTicks = Now;
 
+		Manager.SetSearchWhileConnected(Report.SearchWhileConnected());
+		Report.Update(Manager.GetDevices());
+
 		if (SDL_GetWindowFlags(Window) & SDL_WINDOW_MINIMIZED)
 		{
 			Manager.Update(); // keep discovering / pruning while minimized
@@ -100,6 +105,7 @@ int main(int, char**)
 
 		UI.Draw(DeltaSeconds);
 		Update.Draw();
+		Report.Draw();
 		bDone |= Update.WantsRestart();
 
 		ImGui::Render();

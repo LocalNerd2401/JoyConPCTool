@@ -2,6 +2,7 @@
 # so it can later be dropped into the UE plugin's ThirdParty folder unchanged.
 add_library(JoyConCore STATIC
 	src/Types.cpp
+	src/Log.cpp
 	src/Rumble.cpp
 	src/Manager.cpp
 	src/Pointer.cpp
