@@ -36,7 +36,8 @@ namespace
 	}
 
 	// Which system and Bluetooth chip this is. No names or addresses.
-	std::string SystemText()
+	// Bluetooth: how the system's Bluetooth is set up, on Linux.
+	std::string SystemText(const std::string& Bluetooth)
 	{
 		std::string Text = std::string("System: ") + SDL_GetPlatform() + "\n";
 #ifndef _WIN32
@@ -68,6 +69,7 @@ namespace
 			}
 			pclose(Pipe);
 		}
+		Text += Bluetooth + "\n";
 #endif
 		return Text;
 	}
@@ -155,7 +157,12 @@ void Reporter::StartRecording()
 	}
 	SetCrashFile(File);
 	Counts.clear();
-	Write("Joy Con HUB " JOYCONHUB_VERSION "\n" + SystemText() + "Search while connected: " + (Settings.bSearchWhileConnected ? "on" : "off"));
+#ifdef _WIN32
+	const std::string Bluetooth;
+#else
+	const std::string Bluetooth = Fix.GetStatus();
+#endif
+	Write("Joy Con HUB " JOYCONHUB_VERSION "\n" + SystemText(Bluetooth) + "Search while connected: " + (Settings.bSearchWhileConnected ? "on" : "off"));
 	SetLogSink([this](const std::string& Line) { Write(Line); });
 }
 
@@ -184,6 +191,15 @@ void Reporter::Write(const std::string& Line)
 
 void Reporter::Update(const std::vector<std::shared_ptr<Device>>& Devices)
 {
+#ifndef _WIN32
+	Fix.Update();
+	if (bFixRunning && !Fix.IsBusy())
+	{
+		bFixRunning = false;
+		Write("Bluetooth settings changed by the app. " + Fix.GetStatus());
+	}
+#endif
+
 	const auto Now = std::chrono::steady_clock::now();
 	const float Seconds = std::chrono::duration<float>(Now - LastUpdate).count();
 	if (!File || Seconds < 1.f)
@@ -335,6 +351,32 @@ void Reporter::DrawSettings()
 		SaveSettings();
 	}
 	ImGui::TextDisabled("If a controller keeps disconnecting, try it with this off. You can only connect one then.");
+
+	ImGui::SeparatorText("Bluetooth");
+	if (Fix.IsApplied())
+	{
+		ImGui::TextUnformatted(Fix.GetStatus().c_str());
+	}
+	else
+	{
+		ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.25f, 1.f), "%s", Fix.GetStatus().c_str());
+	}
+	if (Fix.IsBusy())
+	{
+		ImGui::TextDisabled("Waiting for your password...");
+	}
+	else if (!Fix.IsApplied())
+	{
+		ImGui::TextUnformatted("Linux hangs up on a controller it hasn't heard for less than half a second, so Joy-Con 2 often "
+			"drop out. This makes Bluetooth faster and lets it wait 3 seconds, like Windows does.");
+		if (ImGui::Button("Fix Bluetooth settings"))
+		{
+			Fix.Apply();
+			bFixRunning = true;
+		}
+		ImGui::TextDisabled("Asks for your password, then restarts Bluetooth: your other Bluetooth devices reconnect by themselves, "
+			"Joy-Con 2 need SYNC again. A copy of the old settings is kept next to them.");
+	}
 #endif
 
 	ImGui::Spacing();

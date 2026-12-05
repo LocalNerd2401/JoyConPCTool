@@ -32,6 +32,10 @@ target_include_directories(JoyConHub PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 # No console window in the version people download
 set_target_properties(JoyConHub PROPERTIES WIN32_EXECUTABLE $<NOT:$<CONFIG:Debug>>)
 
+if(UNIX)
+	target_sources(JoyConHub PRIVATE BluetoothFix.cpp)
+endif()
+
 # For crash reports. Windows: function names go into JoyConHub.pdb. Linux: they stay in the app.
 if(MSVC)
 	target_link_options(JoyConHub PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)

@@ -244,6 +244,15 @@ void HubUI::Draw(float DeltaSeconds)
 		}
 #ifndef _WIN32
 		ImGui::TextWrapped("Joy-Con 1 not showing up? Linux needs permission to open it: see README.txt.");
+		if (Report.NeedsBluetoothFix())
+		{
+			ImGui::Spacing();
+			ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.25f, 1.f), "Joy-Con 2 dropping out? This PC's Bluetooth settings give up on controllers too quickly.");
+			if (ImGui::Button("Fix it in Settings"))
+			{
+				Report.OpenSettings();
+			}
+		}
 #endif
 	}
 	ImGui::EndChild();

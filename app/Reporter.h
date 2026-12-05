@@ -3,6 +3,10 @@
 
 #include "JoyConCore/Device.h"
 
+#ifndef _WIN32
+#include "BluetoothFix.h"
+#endif
+
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -30,6 +34,13 @@ public:
 	void OpenSettings() { bShowSettings = true; }
 
 	bool SearchWhileConnected() const { return Settings.bSearchWhileConnected; }
+
+	// Linux only: true while the system's Bluetooth settings are likely to drop Joy-Con 2.
+#ifdef _WIN32
+	bool NeedsBluetoothFix() const { return false; }
+#else
+	bool NeedsBluetoothFix() const { return !Fix.IsApplied(); }
+#endif
 
 private:
 	struct
@@ -62,6 +73,11 @@ private:
 	};
 	std::map<std::string, Count> Counts;
 	std::chrono::steady_clock::time_point LastUpdate = std::chrono::steady_clock::now();
+
+#ifndef _WIN32
+	BluetoothFix Fix;
+	bool bFixRunning = false;
+#endif
 
 	bool bShowQuestion = false;
 	bool bDontAskAgain = false;
